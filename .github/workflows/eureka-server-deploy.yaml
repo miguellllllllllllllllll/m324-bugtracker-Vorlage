@@ -20,5 +20,14 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
           # Keeps the downloaded data as cache, so that there will be no need to downloaded the next time the workflow runs.
-          cache: Maven
+          cache: maven
+
+      - name: Eureka-Server kompilieren und verpacken
+        run: ./mvnw clean package -DskipTests
+        
+      - name: Eureka-Server Jar als Artefakt hochladen
+        uses: actions/upload-artifact@v4
+        with:
+          name: eureka-server-jar
+          path: target/*.jar
     
