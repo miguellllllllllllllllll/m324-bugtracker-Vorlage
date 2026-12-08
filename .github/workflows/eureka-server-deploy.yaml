@@ -11,5 +11,14 @@ jobs:
     name: Eureka-Server jar bauen
     runs-on: ubuntu-latest
     steps:
+    # Downloads the entire Repository onto the Ubuntu-machine.
       - uses: actions/checkout@v4
+
+      - name: JDK 17 einrichten
+        uses: actions/setup-java@4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          # Keeps the downloaded data as cache, so that there will be no need to downloaded the next time the workflow runs.
+          cache: Maven
     
