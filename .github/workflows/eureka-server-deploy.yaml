@@ -23,11 +23,13 @@ jobs:
           cache: maven
 
       - name: Eureka-Server kompilieren und verpacken
-        run: ./mvnw clean package -DskipTests
+        run: |
+          cd eureka-server
+          ./mvnw clean package -DskipTests
         
       - name: Eureka-Server Jar als Artefakt hochladen
         uses: actions/upload-artifact@v4
         with:
           name: eureka-server-jar
-          path: target/*.jar
+          path: eureka-server/target/*.jar
     
