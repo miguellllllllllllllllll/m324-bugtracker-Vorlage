@@ -15,11 +15,11 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: JDK 17 einrichten
-        uses: actions/setup-java@4
+        uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
-          # Keeps the downloaded data as cache, so that there will be no need to downloaded the next time the workflow runs.
+          # Keeps the downloaded data as cache, so that there will be no need to download the next time the workflow runs.
           cache: maven
 
       - name: Eureka-Server kompilieren und verpacken
