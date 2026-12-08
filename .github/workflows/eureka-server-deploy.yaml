@@ -1,0 +1,15 @@
+name: Build & Deploy Eureka-Server
+
+on:
+  push:
+    branches: [pipeline_bewertet]
+  pull_request:
+    branches: [pipeline_bewertet]
+
+jobs:
+  build:
+    name: Eureka-Server jar bauen
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+    
