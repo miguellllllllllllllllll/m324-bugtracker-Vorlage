@@ -1,4 +1,4 @@
-name: Build & Deploy ticketManagement-Server
+name: Build & Deploy ticketManagement-Service
 
 on:
   push:
@@ -22,7 +22,7 @@ jobs:
           # Keeps the downloaded data as cache, so that there will be no need to download the next time the workflow runs.
           cache: maven
 
-      - name: ticketManagement-Server kompilieren und verpacken
+      - name: ticketManagement kompilieren und verpacken
         run: |
           cd TicketManagement3
           ./mvnw clean package -DskipTests
@@ -30,6 +30,6 @@ jobs:
       - name: ticketManagement-Server Jar als Artefakt hochladen
         uses: actions/upload-artifact@v4
         with:
-          name: ticketmanagement-server-jar
-          path: ticketmanagement-server/target/*.jar
+          name: ticketmanagement-jar
+          path: TicketManagement3/target/*.jar
     
