@@ -3,33 +3,267 @@ name: Build & Deploy Eureka-Server
 on:
   push:
     branches: [pipeline_bewertet]
+
   pull_request:
     branches: [pipeline_bewertet]
 
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REPOSITORY: eureka-server
+  ECS_CLUSTER: bugtracker-cluster
+  ECS_SERVICE: eureka-server-service
+  CONTAINER_NAME: eureka-server
+
 jobs:
   build:
-    name: Eureka-Server jar bauen
+    name: Build Eureka Server
     runs-on: ubuntu-latest
+
     steps:
-    # Downloads the entire Repository onto the Ubuntu-machine.
-      - uses: actions/checkout@v4
+      - name: Checkout Repository
+        uses: actions/checkout@v4
 
       - name: JDK 17 einrichten
         uses: actions/setup-java@v5
         with:
           java-version: '17'
           distribution: 'temurin'
-          # Keeps the downloaded data as cache, so that there will be no need to download the next time the workflow runs.
           cache: maven
 
-      - name: Eureka-Server kompilieren und verpacken
+      - name: Eureka Server bauen
+        working-directory: eureka-server
         run: |
-          cd eureka-server
+          chmod +x ./mvnw
           ./mvnw clean package -DskipTests
-        
-      - name: Eureka-Server Jar als Artefakt hochladen
+
+      # Keep your original artifact upload
+      - name: JAR als Artifact hochladen
         uses: actions/upload-artifact@v4
         with:
           name: eureka-server-jar
           path: eureka-server/target/*.jar
-    
+
+  deploy:
+    name: Deploy to AWS ECS
+    runs-on: ubuntu-latest
+    needs: build
+
+    # Never deploy pull requests
+    if: github.event_name != 'pull_request'
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Get AWS Account ID
+        run: |
+          ACCOUNT_ID=$(aws sts get-caller-identity \
+            --query Account --output text)
+
+          echo "ACCOUNT_ID=$ACCOUNT_ID" >> $GITHUB_ENV
+          echo "LAB_ROLE_ARN=arn:aws:iam::$ACCOUNT_ID:role/LabRole" >> $GITHUB_ENV
+
+      - name: Create ECR Repository
+        run: |
+          if ! aws ecr describe-repositories \
+            --repository-names "$ECR_REPOSITORY" >/dev/null 2>&1; then
+
+            aws ecr create-repository \
+              --repository-name "$ECR_REPOSITORY" \
+              --image-scanning-configuration scanOnPush=true
+          fi
+
+      - name: Login to Amazon ECR
+        run: |
+          aws ecr get-login-password \
+            | docker login \
+              --username AWS \
+              --password-stdin \
+              "$ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
+
+      - name: Build and Push Docker Image
+        run: |
+          IMAGE="$ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/$ECR_REPOSITORY:${GITHUB_SHA}"
+
+          docker build \
+            -t "$IMAGE" \
+            ./eureka-server
+
+          docker push "$IMAGE"
+
+          echo "IMAGE=$IMAGE" >> $GITHUB_ENV
+
+      - name: Create ECS Cluster
+        run: |
+          STATUS=$(aws ecs describe-clusters \
+            --clusters "$ECS_CLUSTER" \
+            --query 'clusters[0].status' \
+            --output text)
+
+          if [ "$STATUS" != "ACTIVE" ]; then
+            aws ecs create-cluster \
+              --cluster-name "$ECS_CLUSTER"
+          fi
+
+      - name: Configure Networking
+        run: |
+          VPC_ID=$(aws ec2 describe-vpcs \
+            --filters Name=isDefault,Values=true \
+            --query 'Vpcs[0].VpcId' \
+            --output text)
+
+          if [ "$VPC_ID" = "None" ]; then
+            echo "No default VPC found."
+            exit 1
+          fi
+
+          VPC_CIDR=$(aws ec2 describe-vpcs \
+            --vpc-ids "$VPC_ID" \
+            --query 'Vpcs[0].CidrBlock' \
+            --output text)
+
+          SUBNETS=$(aws ec2 describe-subnets \
+            --filters Name=vpc-id,Values="$VPC_ID" \
+            --query 'Subnets[].[AvailabilityZone,SubnetId]' \
+            --output text \
+            | sort -k1,1 \
+            | awk '!seen[$1]++ {if(n++) printf ","; printf "%s",$2}')
+
+          if [ -z "$SUBNETS" ]; then
+            echo "No subnets found."
+            exit 1
+          fi
+
+          SG_ID=$(aws ec2 describe-security-groups \
+            --filters \
+              Name=vpc-id,Values="$VPC_ID" \
+              Name=group-name,Values=eureka-server-sg \
+            --query 'SecurityGroups[0].GroupId' \
+            --output text)
+
+          if [ "$SG_ID" = "None" ]; then
+            SG_ID=$(aws ec2 create-security-group \
+              --group-name eureka-server-sg \
+              --description "Eureka Server internal access" \
+              --vpc-id "$VPC_ID" \
+              --query GroupId \
+              --output text)
+          fi
+
+          HAS_RULE=$(aws ec2 describe-security-groups \
+            --group-ids "$SG_ID" \
+            --output json | jq -r \
+            --arg cidr "$VPC_CIDR" \
+            '[.SecurityGroups[0].IpPermissions[]?
+              | select(.IpProtocol == "tcp"
+                and .FromPort == 8761
+                and .ToPort == 8761)
+              | .IpRanges[]?
+              | select(.CidrIp == $cidr)] | length')
+
+          if [ "$HAS_RULE" = "0" ]; then
+            aws ec2 authorize-security-group-ingress \
+              --group-id "$SG_ID" \
+              --protocol tcp \
+              --port 8761 \
+              --cidr "$VPC_CIDR"
+          fi
+
+          echo "SUBNETS=$SUBNETS" >> $GITHUB_ENV
+          echo "SG_ID=$SG_ID" >> $GITHUB_ENV
+
+      - name: Create CloudWatch Log Group
+        run: |
+          if ! aws logs describe-log-groups \
+            --log-group-name-prefix /ecs/eureka-server \
+            --query "logGroups[?logGroupName=='/ecs/eureka-server'] | length(@)" \
+            --output text | grep -q '^1$'; then
+
+            aws logs create-log-group \
+              --log-group-name /ecs/eureka-server
+          fi
+
+      - name: Register ECS Task Definition
+        run: |
+          cat > task-definition.json <<EOF
+          {
+            "family": "eureka-server-task",
+            "networkMode": "awsvpc",
+            "requiresCompatibilities": ["FARGATE"],
+            "cpu": "256",
+            "memory": "512",
+            "executionRoleArn": "$LAB_ROLE_ARN",
+            "containerDefinitions": [
+              {
+                "name": "$CONTAINER_NAME",
+                "image": "$IMAGE",
+                "essential": true,
+                "privileged": false,
+                "portMappings": [
+                  {
+                    "containerPort": 8761,
+                    "protocol": "tcp"
+                  }
+                ],
+                "logConfiguration": {
+                  "logDriver": "awslogs",
+                  "options": {
+                    "awslogs-group": "/ecs/eureka-server",
+                    "awslogs-region": "$AWS_REGION",
+                    "awslogs-stream-prefix": "ecs"
+                  }
+                }
+              }
+            ]
+          }
+          EOF
+
+          aws ecs register-task-definition \
+            --cli-input-json file://task-definition.json
+
+      - name: Create or Update ECS Service
+        run: |
+          STATUS=$(aws ecs describe-services \
+            --cluster "$ECS_CLUSTER" \
+            --services "$ECS_SERVICE" \
+            --query 'services[0].status' \
+            --output text)
+
+          NETWORK="awsvpcConfiguration={subnets=[$SUBNETS],securityGroups=[$SG_ID],assignPublicIp=ENABLED}"
+
+          if [ "$STATUS" != "ACTIVE" ]; then
+            aws ecs create-service \
+              --cluster "$ECS_CLUSTER" \
+              --service-name "$ECS_SERVICE" \
+              --task-definition eureka-server-task \
+              --desired-count 1 \
+              --launch-type FARGATE \
+              --network-configuration "$NETWORK"
+          else
+            aws ecs update-service \
+              --cluster "$ECS_CLUSTER" \
+              --service "$ECS_SERVICE" \
+              --task-definition eureka-server-task \
+              --desired-count 1
+          fi
+
+      - name: Wait for Deployment
+        run: |
+          aws ecs wait services-stable \
+            --cluster "$ECS_CLUSTER" \
+            --services "$ECS_SERVICE"
+
+          echo "Eureka Server successfully deployed!"
