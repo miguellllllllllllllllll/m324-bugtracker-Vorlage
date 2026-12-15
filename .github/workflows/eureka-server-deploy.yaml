@@ -2,10 +2,10 @@ name: Build & Deploy Eureka-Server
 
 on:
   push:
-    branches: [pipeline_bewertet]
+    branches: [pipeline_bewertet,miguel_pipeline]
 
   pull_request:
-    branches: [pipeline_bewertet]
+    branches: [pipeline_bewertet,miguel_pipeline]
 
   workflow_dispatch:
 
