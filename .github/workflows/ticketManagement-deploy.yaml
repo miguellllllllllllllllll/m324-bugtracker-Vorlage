@@ -1,4 +1,4 @@
-name: Build & Deploy ticketManagement-Service
+name: Build & Deploy ticketManagement
 
 on:
   push:
