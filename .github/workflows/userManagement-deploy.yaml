@@ -24,7 +24,7 @@ jobs:
 
       - name: UserManagement kompilieren und verpacken
         run: |
-          cd eureka-server
+          cd UserManagement3
           ./mvnw clean package -DskipTests
         
       - name: UserManagement Jar als Artefakt hochladen
