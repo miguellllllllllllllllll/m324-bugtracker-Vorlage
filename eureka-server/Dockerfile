@@ -2,14 +2,12 @@ FROM eclipse-temurin:17-jre
 
 WORKDIR /app
 
-# Create a dedicated non-root user
-RUN groupadd -r spring && useradd -r -g spring spring
+RUN groupadd --system spring \
+    && useradd --system --gid spring spring
 
-# Copy application JAR
 COPY --chown=spring:spring target/*.jar app.jar
 
-# Switch to non-root user
-USER spring:spring
+USER spring
 
 EXPOSE 8761
 
