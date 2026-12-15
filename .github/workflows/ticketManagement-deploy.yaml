@@ -1,1 +1,35 @@
+name: Build & Deploy ticketManagement-Server
 
+on:
+  push:
+    branches: [pipeline_bewertet]
+  pull_request:
+    branches: [pipeline_bewertet]
+
+jobs:
+  build:
+    name: ticketManagement jar bauen
+    runs-on: ubuntu-latest
+    steps:
+    # Downloads the entire Repository onto the Ubuntu-machine.
+      - uses: actions/checkout@v4
+
+      - name: JDK 17 einrichten
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          # Keeps the downloaded data as cache, so that there will be no need to download the next time the workflow runs.
+          cache: maven
+
+      - name: ticketManagement-Server kompilieren und verpacken
+        run: |
+          cd TicketManagement3
+          ./mvnw clean package -DskipTests
+        
+      - name: ticketManagement-Server Jar als Artefakt hochladen
+        uses: actions/upload-artifact@v4
+        with:
+          name: ticketmanagement-server-jar
+          path: ticketmanagement-server/target/*.jar
+    
