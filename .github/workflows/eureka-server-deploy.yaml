@@ -59,6 +59,7 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+
       - name: Download built JAR
         uses: actions/download-artifact@v4
         with:
@@ -129,6 +130,8 @@ jobs:
           fi
 
       - name: Configure Networking
+        env:
+          EUREKA_ALLOWED_CIDR: ${{ vars.EUREKA_ALLOWED_CIDR }}
         run: |
           VPC_ID=$(aws ec2 describe-vpcs \
             --filters Name=isDefault,Values=true \
@@ -190,6 +193,16 @@ jobs:
               --protocol tcp \
               --port 8761 \
               --cidr "$VPC_CIDR"
+          fi
+
+          # Optional: allow the dashboard from outside the VPC.
+          # Set repository variable EUREKA_ALLOWED_CIDR (e.g. 203.0.113.5/32).
+          if [ -n "$EUREKA_ALLOWED_CIDR" ]; then
+            aws ec2 authorize-security-group-ingress \
+              --group-id "$SG_ID" \
+              --protocol tcp \
+              --port 8761 \
+              --cidr "$EUREKA_ALLOWED_CIDR" 2>/dev/null || true
           fi
 
           echo "SUBNETS=$SUBNETS" >> $GITHUB_ENV
@@ -277,3 +290,23 @@ jobs:
             --services "$ECS_SERVICE"
 
           echo "Eureka Server successfully deployed!"
+
+      - name: Show Eureka URL
+        run: |
+          TASK_ARN=$(aws ecs list-tasks \
+            --cluster "$ECS_CLUSTER" \
+            --service-name "$ECS_SERVICE" \
+            --query 'taskArns[0]' --output text)
+
+          ENI=$(aws ecs describe-tasks \
+            --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN" \
+            --query "tasks[0].attachments[0].details[?name=='networkInterfaceId'].value" \
+            --output text)
+
+          PUBLIC_IP=$(aws ec2 describe-network-interfaces \
+            --network-interface-ids "$ENI" \
+            --query 'NetworkInterfaces[0].Association.PublicIp' \
+            --output text)
+
+          echo "Eureka URL: http://$PUBLIC_IP:8761" | tee -a "$GITHUB_STEP_SUMMARY"
+ 
