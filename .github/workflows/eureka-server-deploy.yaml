@@ -94,17 +94,22 @@ jobs:
               --password-stdin \
               "$ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
 
+      
       - name: Build and Push Docker Image
         run: |
+          echo "Checking generated JAR:"
+          ls -lah eureka-server/target/
+      
           IMAGE="$ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/$ECR_REPOSITORY:${GITHUB_SHA}"
-
+      
           docker build \
             -t "$IMAGE" \
             ./eureka-server
-
+      
           docker push "$IMAGE"
-
+      
           echo "IMAGE=$IMAGE" >> $GITHUB_ENV
+
 
       - name: Create ECS Cluster
         run: |
